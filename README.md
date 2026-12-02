@@ -1,5 +1,17 @@
 # Генератор цветовых тем для CommFort 6
 
+<p align="left">
+  <a href="https://github.com/TRKNNOV/CommFort6-SkinGen/releases">
+    <img src="https://img.shields.io/github/v/release/TRKNNOV/CommFort6-SkinGen?style=for-the-badge&label=%D0%92%D0%B5%D1%80%D1%81%D0%B8%D1%8F&color=orange" alt="Последний релиз">
+  </a>
+  <a href="https://github.com/TRKNNOV/CommFort6-SkinGen/releases">
+    <img src="https://img.shields.io/github/downloads/TRKNNOV/CommFort6-SkinGen/total?style=for-the-badge&label=%D0%A1%D0%BA%D0%B0%D1%87%D0%B8%D0%B2%D0%B0%D0%BD%D0%B8%D0%B9&color=brightgreen" alt="Всего скачиваний">
+  </a>
+  <a href="https://github.com/TRKNNOV/CommFort6-SkinGen/releases">
+    <img src="https://img.shields.io/badge/Windows-10%20%2F%2011-blue?style=for-the-badge&logo=windows" alt="Платформа">
+  </a>
+</p>
+
 Настольная утилита для Windows, позволяющая за пару кликов создавать собственные цветовые оболочки для клиента **CommFort 6** на базе любого стандартного скина (`Modern`, `Touch`, `Classic`, `Flat` и др.) с живым предпросмотром.
 
 ![Предпросмотр интерфейса](docs/preview.png)
