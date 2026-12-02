@@ -107,6 +107,20 @@ class LiveChatPreview(ttk.LabelFrame):
             "link": link,
         }
     def render(self, settings):
+        # Настройки пользовательского шрифта для сообщений и поля ввода
+        raw_font = settings.get("font_family", "").strip()
+        if not raw_font or raw_font.startswith(("По умолчанию", "────")):
+            chat_font_family = "Segoe UI"
+        else:
+            chat_font_family = raw_font
+
+        raw_size = int(settings.get("font_size", 0))
+        # На компактном превью масштабируем кегль мягко (от 8 до 12 pt)
+        preview_sz = max(7, min(12, raw_size - 1)) if raw_size > 0 else 8
+        nick_font = (chat_font_family, preview_sz, "bold")
+        msg_font = ("Segoe UI", 8, "normal")
+        link_font = ("Segoe UI", 8, "underline")
+        input_font = ("Segoe UI", 8, "italic")
         """Перерисовывает живой макет окна чата за доли секунды."""
         self.canvas.delete("all")
         self.tk_images.clear()
@@ -177,23 +191,29 @@ class LiveChatPreview(ttk.LabelFrame):
             ("12:43 ", "Бот: ", "https://commfort.com", c_bg2, c_accent, c_link, "role_link"),
         ]
 
-        row_h = 24
+        row_h = max(24, preview_sz * 3)
         for idx, (ts, nick, msg, row_bg, nick_col, msg_col, msg_tag) in enumerate(messages):
             ry1 = chat_y1 + 2 + idx * row_h
             ry2 = ry1 + row_h
+            if ry2 > chat_y2 - 2:
+                break
             self.canvas.create_rectangle(chat_x1 + 1, ry1, chat_x2 - 1, ry2, fill=row_bg, outline="", tags="role_bg")
 
-            self.canvas.create_text(
-                chat_x1 + 6, ry1 + 12, anchor="w",
-                text=ts + nick, fill=nick_col, font=("Segoe UI", 8, "bold"),
+            nick_id = self.canvas.create_text(
+                chat_x1 + 6, ry1 + row_h // 2, anchor="w",
+                text=ts + nick, fill=nick_col, font=nick_font,
                 tags="role_accent"
             )
-            offset_x = 104 if idx != 0 else 128
+            bbox = self.canvas.bbox(nick_id)
+            offset_x = (bbox[2] - chat_x1 + 4) if bbox else (104 if idx != 0 else 128)
+            avail_w = max(40, chat_x2 - (chat_x1 + offset_x) - 6)
+            max_chars = max(8, int(avail_w / max(5, preview_sz * 0.65)))
+
             self.canvas.create_text(
-                chat_x1 + offset_x, ry1 + 12, anchor="w",
-                text=msg[:18] + ("..." if len(msg) > 18 else ""),
+                chat_x1 + offset_x, ry1 + row_h // 2, anchor="w",
+                text=msg[:max_chars] + ("..." if len(msg) > max_chars else ""),
                 fill=msg_col,
-                font=("Segoe UI", 8, "underline" if msg_tag == "role_link" else "normal"),
+                font=link_font if msg_tag == "role_link" else msg_font,
                 tags=msg_tag
             )
 
@@ -219,7 +239,7 @@ class LiveChatPreview(ttk.LabelFrame):
         in_x2 = chat_x2
         in_y2 = y0 + h - 4
         self.canvas.create_rectangle(in_x1, in_y1, in_x2, in_y2, fill=c_bg1, outline="#888888", tags="role_bg")
-        self.canvas.create_text(in_x1 + 8, (in_y1 + in_y2) // 2, anchor="w", text="Введите сообщение...", fill="#888888", font=("Segoe UI", 8, "italic"), tags="role_bg")
+        self.canvas.create_text(in_x1 + 8, (in_y1 + in_y2) // 2, anchor="w", text="Введите сообщение...", fill="#888888", font=input_font, tags="role_bg")
 
         # Привязка кликов для быстрой настройки цвета элемента
         if self.on_element_click:

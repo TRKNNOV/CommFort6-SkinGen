@@ -106,6 +106,8 @@ def encode_preset(settings_dict, skin_name="Тема CommFort 6"):
         "mode": settings_dict["mode"],
         "custom_enabled": settings_dict.get("custom_enabled", False),
         "custom_colors": settings_dict.get("custom_colors", {}),
+        "font_family": settings_dict.get("font_family", ""),
+        "font_size": settings_dict.get("font_size", 0),
     }
     raw = json.dumps(payload, separators=(",", ":")).encode("utf-8")
     b64 = base64.urlsafe_b64encode(raw).decode("ascii")

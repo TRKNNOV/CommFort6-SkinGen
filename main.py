@@ -4,7 +4,7 @@ import socket
 import threading
 import colorsys
 import tkinter as tk
-from tkinter import ttk, filedialog, messagebox, colorchooser
+from tkinter import ttk, filedialog, messagebox, colorchooser, font as tkfont
 
 from color_engine import BASE_COLORS, TV_MODES, encode_preset, decode_preset
 from skin_processor import generate_skin_folder
@@ -47,6 +47,9 @@ HELP_TEXT = """ГЕНЕРАТОР ЦВЕТОВЫХ ТЕМ ДЛЯ COMMFORT 6 — 
 6. СОХРАНЕНИЕ И УПРАВЛЕНИЕ СОЗДАННЫМИ ТЕМАМИ (ДО 10 ШТ.)
 Все созданные программой темы получают префикс «CFColor_», поэтому родные оболочки CommFort 6 никогда не затрагиваются.
 
+7. ШРИФТ ЗАГОЛОВКА ОБЛАЧКОВ (ВРЕМЯ И НИК)
+• Позволяет выбрать любую системную гарнитуру и размер (8–16 pt) для оформления времени и имени отправителя в режиме облачков сообщений (в классическом режиме ленты без облачков CommFort 6 использует системный шрифт из настроек клиента).
+
 Как включить тему в CommFort 6:
 1. Откройте в чате: Настройка программы -> Вид -> Программа -> Графическая оболочка.
 2. Выберите тему с префиксом «CFColor_...» из выпадающего списка (перезапуск клиента CommFort не требуется).
@@ -60,6 +63,11 @@ HELP_TEXT = """ГЕНЕРАТОР ЦВЕТОВЫХ ТЕМ ДЛЯ COMMFORT 6 — 
 • Защитить / Снять — поставить или снять замок с выбранной темы.
 • Загрузить — вернуть настройки выбранной темы на экран для доработки.
 • Удалить — полностью удалить .zip-файл темы с диска.
+
+--------------------------------------------------------------------
+Разработка и идея при участии ИИ-ассистента Google Gemini
+====================================================================
+
 """
 
 
@@ -137,6 +145,8 @@ class SkinGeneratorApp(tk.Tk):
         self.custom_enabled = tk.BooleanVar(value=False)
         self.protect_new_var = tk.BooleanVar(value=False)
         self.skin_name_var = tk.StringVar(value="Синий_Стандартный")
+        self.font_family_var = tk.StringVar(value="По умолчанию (из скина)")
+        self.font_size_var = tk.StringVar(value="По умолчанию")
 
         self.custom_colors = {
             "bg": (255, 255, 255),
@@ -277,6 +287,26 @@ class SkinGeneratorApp(tk.Tk):
                 command=lambda k=r_key: self._pick_custom_color(k)
             ).pack(side="left", padx=(0, 4))
 
+        # 4. Шрифт заголовка облачков (время и ник)
+        font_box = ttk.LabelFrame(left_col, text=" 4. Шрифт заголовка сообщений (время и ник) ", padding=8)
+        font_box.pack(fill="x", pady=(8, 0))
+
+        ttk.Label(font_box, text="Гарнитура:").pack(side="left")
+        self.font_combo = ttk.Combobox(
+            font_box, textvariable=self.font_family_var, state="readonly", width=24
+        )
+        self.font_combo["values"] = self._build_font_list()
+        self.font_combo.pack(side="left", padx=(6, 12))
+        self.font_combo.bind("<<ComboboxSelected>>", lambda _: self._refresh_preview())
+
+        ttk.Label(font_box, text="Размер:").pack(side="left")
+        self.size_combo = ttk.Combobox(
+            font_box, textvariable=self.font_size_var, state="readonly", width=14,
+            values=["По умолчанию", "8", "9", "10", "11", "12", "13", "14", "15", "16"]
+        )
+        self.size_combo.pack(side="left", padx=(6, 0))
+        self.size_combo.bind("<<ComboboxSelected>>", lambda _: self._refresh_preview())
+
         # Правая колонка: Живое мини-превью и кнопки обмена пресетами
         right_col = ttk.Frame(mid_frame)
         right_col.pack(side="right", fill="both")
@@ -376,12 +406,40 @@ class SkinGeneratorApp(tk.Tk):
             self.skin_name_var.set("Пользовательский")
             self._refresh_preview()
 
+    def _build_font_list(self):
+        """Формирует список шрифтов: лучшие читаемые сверху, затем разделитель и все системные."""
+        installed = sorted(
+            {f for f in tkfont.families() if f and not f.startswith("@")},
+            key=str.lower
+        )
+        installed_map = {f.lower(): f for f in installed}
+
+        recommended = [
+            "Segoe UI", "Tahoma", "Arial", "Verdana", "Calibri",
+            "Roboto", "Trebuchet MS", "Georgia", "Consolas", "Comic Sans MS"
+        ]
+        top_picks = [installed_map[r.lower()] for r in recommended if r.lower() in installed_map]
+        rest = [f for f in installed if f not in top_picks]
+
+        result = ["По умолчанию (из скина)"] + top_picks
+        if rest:
+            result.append("────────────────────")
+            result.extend(rest)
+        return result
+
     def _current_settings(self):
+        fam = self.font_family_var.get()
+        if fam.startswith(("По умолчанию", "────")):
+            fam = ""
+        sz_raw = self.font_size_var.get()
+        sz = int(sz_raw) if sz_raw.isdigit() else 0
         return {
             "hue": int(self.hue_var.get()),
             "mode": self.mode_var.get(),
             "custom_enabled": self.custom_enabled.get(),
             "custom_colors": self.custom_colors,
+            "font_family": fam,
+            "font_size": sz,
         }
 
     def _refresh_preview(self):
@@ -503,9 +561,14 @@ class SkinGeneratorApp(tk.Tk):
         self.custom_enabled.set(st.get("custom_enabled", False))
         if "custom_colors" in st:
             self.custom_colors.update(st["custom_colors"])
+
+        fam = st.get("font_family", "")
+        self.font_family_var.set(fam if fam else "По умолчанию (из скина)")
+        sz = int(st.get("font_size", 0))
+        self.font_size_var.set(str(sz) if sz > 0 else "По умолчанию")
+
         self.skin_name_var.set(title)
         self._refresh_preview()
-
     def _export_to_clipboard(self):
         skin_name = self.skin_name_var.get().strip() or "Моя тема"
         code = encode_preset(self._current_settings(), skin_name=skin_name)

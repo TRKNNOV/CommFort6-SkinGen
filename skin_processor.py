@@ -397,8 +397,17 @@ def detect_ini_role(section_name, key_name, arc_name=""):
     return "panel"
 
 
+CHAT_FONT_FOLDERS = (
+    "chatwindow/",
+    "baloonleft/",
+    "baloonright/",
+    "balooncenter/",
+    "inputwindow/",
+)
+
+
 def process_ini_text(content, settings, arc_name=""):
-    """Обновляет все значения RGB(r,g,b) в .ini файле с учетом секций и читаемости."""
+    """Обновляет цвета RGB(r,g,b) и пользовательский шрифт чата/ввода в .ini файле."""
     hue = settings["hue"]
     mode = settings["mode"]
     custom_on = settings.get("custom_enabled", False)
@@ -406,6 +415,14 @@ def process_ini_text(content, settings, arc_name=""):
 
     custom_bg = tuple(custom["bg"]) if (custom_on and "bg" in custom) else None
     custom_panel = tuple(custom["panel"]) if (custom_on and "panel" in custom) else None
+
+    font_family = settings.get("font_family", "").strip()
+    if font_family.startswith(("По умолчанию", "────")):
+        font_family = ""
+    font_size = int(settings.get("font_size", 0))
+
+    low_path = arc_name.replace("\\", "/").lower()
+    is_chat_font_file = any(folder in low_path for folder in CHAT_FONT_FOLDERS)
 
     ref_bg = get_uniform_chat_bg(hue, mode, custom_bg)
     ref_header = get_light_header_bg(hue, mode, custom_panel)
@@ -427,10 +444,28 @@ def process_ini_text(content, settings, arc_name=""):
             continue
 
         key_part, val_part = line.split("=", 1)
+        sec_low = current_section.lower()
+        key_low = key_part.strip().lower()
 
-        if current_section.lower() == "[header_font]" and key_part.strip().lower() == "bold":
+        # Делаем заголовок облачка полужирным
+        if sec_low == "[header_font]" and key_low == "bold":
             out_lines.append(f"{key_part}=1\n")
             continue
+
+        # Подмена гарнитуры и размера шрифта в окне чата и поле ввода
+        if is_chat_font_file and ("font" in sec_low or "font" in key_low):
+            if key_low in ("name", "fontname", "font") and font_family:
+                out_lines.append(f"{key_part}={font_family}\n")
+                continue
+            if key_low in ("size", "fontsize") and font_size > 0:
+                try:
+                    orig_sz = int(val_part.strip())
+                    delta = font_size - 9
+                    new_sz = max(7, min(22, orig_sz + delta))
+                    out_lines.append(f"{key_part}={new_sz}\n")
+                    continue
+                except ValueError:
+                    pass
 
         role = detect_ini_role(current_section, key_part.strip(), arc_name=arc_name)
 
