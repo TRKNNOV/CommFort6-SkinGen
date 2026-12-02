@@ -1,5 +1,7 @@
 import os
 import sys
+import socket
+import threading
 import colorsys
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox, colorchooser
@@ -39,8 +41,8 @@ HELP_TEXT = """ГЕНЕРАТОР ЦВЕТОВЫХ ТЕМ ДЛЯ COMMFORT 6 — 
 
 5. ЖИВОЕ МИНИ-ПРЕВЬЮ И ОБМЕН ТЕМАМИ В ЧАТЕ
 • Окно справа показывает макет интерфейса CommFort 6 с реальными кнопками выбранного базового скина и обновляется мгновенно.
-• Копировать код темы — сохраняет текущие настройки в буфер обмена в виде компактной текстовой строки (вида CF6THEME:...). Эту строку можно отправить в канал или приват другому пользователю.
-• Вставить код из буфера — загружает скопированный из чата код темы в редактор для просмотра и установки.
+• Копировать код темы — сохраняет текущие настройки в буфер обмена в виде компактной ссылки (вида [url=CF6:...]Имя_скина[/url]). Эту строку можно отправить в канал или приват другому пользователю.
+• Клик по ссылке в чате или кнопка «Вставить код из буфера» — загружает тему из чата прямо в редактор для просмотра и установки.
 
 6. СОХРАНЕНИЕ И УПРАВЛЕНИЕ СОЗДАННЫМИ ТЕМАМИ (ДО 10 ШТ.)
 Все созданные программой темы получают префикс «CFColor_», поэтому родные оболочки CommFort 6 никогда не затрагиваются.
@@ -60,12 +62,46 @@ HELP_TEXT = """ГЕНЕРАТОР ЦВЕТОВЫХ ТЕМ ДЛЯ COMMFORT 6 — 
 • Удалить — полностью удалить .zip-файл темы с диска.
 """
 
+
 def get_app_dir():
     """Возвращает папку запуска скрипта или скомпилированного .exe."""
     if getattr(sys, "frozen", False):
         return os.path.dirname(sys.executable)
     return os.path.dirname(os.path.abspath(__file__))
 
+
+def register_cf6_protocol():
+    """Регистрирует обработчик ссылок cf6: в реестре текущего пользователя (HKCU)."""
+    if sys.platform != "win32":
+        return
+    try:
+        import winreg
+        if getattr(sys, "frozen", False):
+            cmd = f'"{sys.executable}" "%1"'
+        else:
+            script_path = os.path.abspath(__file__)
+            cmd = f'"{sys.executable}" "{script_path}" "%1"'
+
+        key_path = r"Software\Classes\cf6"
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, key_path) as k:
+            winreg.SetValueEx(k, "", 0, winreg.REG_SZ, "URL:CommFort 6 Skin Theme")
+            winreg.SetValueEx(k, "URL Protocol", 0, winreg.REG_SZ, "")
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, key_path + r"\shell\open\command") as cmd_k:
+            winreg.SetValueEx(cmd_k, "", 0, winreg.REG_SZ, cmd)
+    except Exception:
+        pass
+
+SINGLE_INSTANCE_PORT = 49661
+
+
+def send_uri_to_running_instance(uri_str):
+    """Если генератор уже запущен, передаёт ему ссылку cf6: и возвращает True."""
+    try:
+        with socket.create_connection(("127.0.0.1", SINGLE_INSTANCE_PORT), timeout=0.4) as sock:
+            sock.sendall(uri_str.encode("utf-8"))
+        return True
+    except OSError:
+        return False
 
 def hue_to_hex(hue_deg):
     r, g, b = colorsys.hsv_to_rgb((hue_deg % 360) / 360.0, 0.85, 0.90)
@@ -112,6 +148,36 @@ class SkinGeneratorApp(tk.Tk):
 
         self._build_ui()
         self._init_paths()
+
+        register_cf6_protocol()
+        self._start_uri_listener()
+        if len(sys.argv) > 1 and "cf6:" in sys.argv[1].lower():
+            uri_arg = sys.argv[1]
+            self.after(150, lambda: self._load_from_uri(uri_arg))
+    def _start_uri_listener(self):
+        """Слушает локальный порт, чтобы ссылки из чата открывались в текущем окне."""
+        def _listen():
+            try:
+                srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                srv.bind(("127.0.0.1", SINGLE_INSTANCE_PORT))
+                srv.listen(5)
+                while True:
+                    conn, _ = srv.accept()
+                    with conn:
+                        data = conn.recv(8192).decode("utf-8", errors="ignore").strip()
+                        if data and "cf6:" in data.lower():
+                            self.after(0, lambda u=data: self._on_external_uri(u))
+            except OSError:
+                pass
+
+        threading.Thread(target=_listen, daemon=True).start()
+
+    def _on_external_uri(self, uri_str):
+        self.deiconify()
+        self.lift()
+        self.focus_force()
+        self._load_from_uri(uri_str)
 
     def _build_ui(self):
         main_pad = ttk.Frame(self, padding=10)
@@ -222,6 +288,7 @@ class SkinGeneratorApp(tk.Tk):
         share_row.pack(fill="x", pady=(6, 0))
         ttk.Button(share_row, text="Копировать код темы", command=self._export_to_clipboard).pack(side="left", fill="x", expand=True, padx=(0, 4))
         ttk.Button(share_row, text="Вставить код из буфера", command=self._import_from_clipboard).pack(side="right", fill="x", expand=True)
+
         # --- Нижняя панель: Сохранение и менеджер 10 созданных тем ---
         save_box = ttk.LabelFrame(main_pad, text=" Сохранение в CommFort 6 ", padding=8)
         save_box.pack(fill="x", pady=(8, 8))
@@ -249,7 +316,6 @@ class SkinGeneratorApp(tk.Tk):
         ttk.Button(mgr_btns, text="Защитить / Снять", width=18, command=self._toggle_selected_lock).pack(pady=2)
         ttk.Button(mgr_btns, text="Загрузить", width=18, command=self._load_selected_preset).pack(pady=2)
         ttk.Button(mgr_btns, text="Удалить", width=18, command=self._delete_selected_skin).pack(pady=2)
-
     # --- Логика и обработчики событий ---
 
     def _init_paths(self):
@@ -441,10 +507,15 @@ class SkinGeneratorApp(tk.Tk):
         self._refresh_preview()
 
     def _export_to_clipboard(self):
-        code = encode_preset(self._current_settings())
+        skin_name = self.skin_name_var.get().strip() or "Моя тема"
+        code = encode_preset(self._current_settings(), skin_name=skin_name)
         self.clipboard_clear()
         self.clipboard_append(code)
-        messagebox.showinfo("Код скопирован", "Код цветовой темы скопирован в буфер обмена!\nМожете отправить его прямо в чат CommFort.")
+        messagebox.showinfo(
+            "Код скопирован",
+            f"Ссылка на тему «{skin_name}» скопирована в буфер обмена!\n"
+            f"Вставьте её в чат CommFort — она отобразится как аккуратная ссылка с названием."
+        )
 
     def _import_from_clipboard(self):
         try:
@@ -454,6 +525,15 @@ class SkinGeneratorApp(tk.Tk):
             messagebox.showinfo("Тема загружена", "Пресет из буфера обмена применен в окне предпросмотра!")
         except Exception as e:
             messagebox.showerror("Ошибка импорта", f"Не удалось прочитать код темы из буфера:\n{e}")
+
+    def _load_from_uri(self, uri_str):
+        """Загружает настройки темы, если программа открыта по клику на ссылку cf6: в чате."""
+        try:
+            st = decode_preset(uri_str)
+            self._apply_settings_dict(st, "Из_ссылки_чата")
+            messagebox.showinfo("Тема загружена", "Настройки темы успешно загружены из ссылки чата!")
+        except Exception as exc:
+            messagebox.showerror("Ошибка ссылки", f"Не удалось прочитать настройки из ссылки:\n{exc}")
 
     def _show_help_dialog(self):
         """Открывает всплывающее окно со справкой и прокруткой."""
@@ -483,6 +563,10 @@ class SkinGeneratorApp(tk.Tk):
         btn_row.pack(fill="x")
         ttk.Button(btn_row, text="Закрыть", width=14, command=dlg.destroy).pack(side="right")
 
+
 if __name__ == "__main__":
+    if len(sys.argv) > 1 and "cf6:" in sys.argv[1].lower():
+        if send_uri_to_running_instance(sys.argv[1]):
+            sys.exit(0)
     app = SkinGeneratorApp()
     app.mainloop()

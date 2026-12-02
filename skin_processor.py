@@ -100,6 +100,19 @@ def _rgb_to_hue(rgb_tuple):
     h, _, _ = colorsys.rgb_to_hsv(r, g, b)
     return h * 360.0
 
+def tint_with_custom_rgb(rgb_arr, custom_rgb, mask_bool=None):
+    """Тонирует массив пикселей точным пользовательским цветом (включая белый/серый/чёрный)."""
+    arr_f = rgb_arr.astype(np.float32) / 255.0
+    lum = 0.299 * arr_f[..., 0] + 0.587 * arr_f[..., 1] + 0.114 * arr_f[..., 2]
+    # Мягко сохраняем перепад света/тени оригинала (±15%) вокруг выбранного цвета
+    shade = np.clip(0.88 + lum * 0.24, 0.80, 1.08)[..., None]
+    target = np.array(custom_rgb, dtype=np.float32) * shade
+    out_u8 = np.clip(np.round(target), 0, 255).astype(np.uint8)
+    if mask_bool is not None:
+        res = rgb_arr.copy()
+        res[mask_bool] = out_u8[mask_bool]
+        return res
+    return out_u8
 
 def get_uniform_chat_bg(hue_deg, mode_name, custom_bg_rgb=None):
     """Единый цвет фона для чата, системных сообщений, списков пользователей и смайлов."""
@@ -121,7 +134,13 @@ def get_uniform_chat_bg(hue_deg, mode_name, custom_bg_rgb=None):
 def get_light_header_bg(hue_deg, mode_name, custom_panel_rgb=None):
     """Цвет светлых плашек и исходящих сообщений (BaloonRight)."""
     if custom_panel_rgb is not None:
-        hue_deg = _rgb_to_hue(custom_panel_rgb)
+        r, g, b = custom_panel_rgb
+        # Если панель почти белая или очень светлая — делаем плашки слегка тонированными
+        if (r + g + b) > 680:
+            return (max(0, r - 18), max(0, g - 18), max(0, b - 18))
+        h, s, v = colorsys.rgb_to_hsv(r / 255.0, g / 255.0, b / 255.0)
+        nr, ng, nb = colorsys.hsv_to_rgb(h, min(1.0, s * 0.55), min(1.0, max(0.25, v * 1.15)))
+        return (int(nr * 255), int(ng * 255), int(nb * 255))
 
     presets = {
         "Стандартный": (0.30, 0.88),
@@ -171,7 +190,17 @@ def process_png(img_pil, hue_deg, mode_name, custom_panel_rgb=None, arc_name="",
         return Image.fromarray(np.dstack([result_rgb, alpha]), mode="RGBA")
 
     if custom_panel_rgb is not None:
-        hue_deg = _rgb_to_hue(custom_panel_rgb)
+        r, g, b = custom_panel_rgb
+        # Для иконок кнопок (role == "element") делаем автоматический контрастный сдвиг от цвета самой панели
+        if role == "element":
+            if (r + g + b) > 540:
+                btn_rgb = (max(0, r - 115), max(0, g - 115), max(0, b - 115))
+            else:
+                btn_rgb = (min(255, r + 70), min(255, g + 70), min(255, b + 70))
+            new_rgb = tint_with_custom_rgb(rgb, btn_rgb, mask_bool=visible_mask)
+        else:
+            new_rgb = tint_with_custom_rgb(rgb, custom_panel_rgb, mask_bool=visible_mask)
+        return Image.fromarray(np.dstack([new_rgb, alpha]), mode="RGBA")
 
     lift = (role == "panel_surface")
     new_rgb = recolor_image_array(rgb, hue_deg, mode_name, mask_bool=visible_mask, lift_dark_panels=lift)
@@ -308,15 +337,17 @@ def process_bmp(img_pil, hue_deg, mode_name, custom_panel_rgb=None, arc_name="",
         is_contour = (~is_magenta) & (~is_outer_bg) & (~is_inner_fill)
 
         if custom_panel_rgb is not None:
-            hue_deg = _rgb_to_hue(custom_panel_rgb)
-        new_arr = recolor_image_array(arr, hue_deg, mode_name, mask_bool=is_contour, lift_dark_panels=True)
+            new_arr = tint_with_custom_rgb(arr, custom_panel_rgb, mask_bool=...)
+        else:
+            new_arr = recolor_image_array(arr, hue_deg, mode_name, mask_bool=..., lift_dark_panels=True)
         new_arr[is_outer_bg] = chat_bg
         new_arr[is_inner_fill] = balloon_fill
         return Image.fromarray(new_arr, mode="RGB")
 
     if custom_panel_rgb is not None:
-        hue_deg = _rgb_to_hue(custom_panel_rgb)
-    new_arr = recolor_image_array(arr, hue_deg, mode_name, mask_bool=(~is_magenta), lift_dark_panels=True)
+        new_arr = tint_with_custom_rgb(arr, custom_panel_rgb, mask_bool=...)
+    else:
+        new_arr = recolor_image_array(arr, hue_deg, mode_name, mask_bool=..., lift_dark_panels=True)
     return Image.fromarray(new_arr, mode="RGB")
 
 
@@ -326,6 +357,7 @@ def detect_ini_role(section_name, key_name, arc_name=""):
     k = key_name.lower()
     low_path = arc_name.replace("\\", "/").lower()
 
+    # 1. Внутренний фон облачков сообщений
     if any(w in k for w in ("contentcolor", "quotecolor")):
         if "baloonleft/" in low_path:
             return "left_balloon_fill"
@@ -333,23 +365,32 @@ def detect_ini_role(section_name, key_name, arc_name=""):
             return "balloon_fill"
         return "bg"
 
+    # 2. Единый фон для чата, системных сообщений и групп в списках пользователей
     if any(w in k for w in ("background", "bg")) or "groups" in sec:
         return "bg"
 
-    if any(w in k for w in ("hyperlink", "link", "mynick", "name_over", "name_pressed")):
+    # 3. Гиперссылки в чате -> роль "link"
+    if any(w in k for w in ("hyperlink", "link")):
+        return "link"
+
+    # 4. Ники в шапке облачков ([Header_font]) и выделенные имена -> роль "accent"
+    if "header_font" in sec or any(w in k for w in ("mynick", "name_over", "name_pressed", "color_name")):
         return "accent"
 
+    # 5. Вкладки каналов и вкладки групп смайлов -> светлый шрифт на цветной панели
     if any(s in sec for s in ("normal_font", "active_font", "new_font")) or (
         "smiliespanel/buttons/" in low_path and "font" in sec
     ):
         return "tab_text"
 
+    # 6. Обычные шрифты сообщений, списков и времени -> роль "text"
     if "font" in sec or "font" in k or k in (
         "main", "system", "mymessages", "othermessages", "errors",
-        "hotcolor", "offlinecolor", "hintcolor", "color_time", "color_name"
+        "hotcolor", "offlinecolor", "hintcolor", "color_time"
     ):
         return "text"
 
+    # 7. Выделение и сетка в списке пользователей
     if any(s in sec for s in ("selection", "gridlines")):
         return "panel"
 
@@ -409,7 +450,7 @@ def process_ini_text(content, settings, arc_name=""):
             else:
                 new_rgb = transform_rgb(orig, hue, mode, role=role)
 
-            if role in ("text", "accent"):
+            if role in ("text", "accent", "link"):
                 new_rgb = ensure_readable_text(new_rgb, ref_bg)
 
             nr, ng, nb = new_rgb

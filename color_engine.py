@@ -1,6 +1,8 @@
 import colorsys
 import json
 import base64
+import re
+from urllib.parse import unquote
 
 # 12 базовых цветов (название: угол оттенка Hue от 0 до 360)
 BASE_COLORS = {
@@ -97,18 +99,30 @@ def ensure_readable_text(text_rgb, bg_rgb):
     return text_rgb
 
 
-def encode_preset(settings_dict):
-    """Упаковывает настройки темы в короткую строку для отправки в чат."""
-    raw = json.dumps(settings_dict, separators=(",", ":")).encode("utf-8")
-    token = base64.urlsafe_b64encode(raw).decode("ascii")
-    return f"CF6:{token}"
+def encode_preset(settings_dict, skin_name="Тема CommFort 6"):
+    """Кодирует настройки темы в компактную BBCode-ссылку для чата CommFort 6."""
+    payload = {
+        "hue": settings_dict["hue"],
+        "mode": settings_dict["mode"],
+        "custom_enabled": settings_dict.get("custom_enabled", False),
+        "custom_colors": settings_dict.get("custom_colors", {}),
+    }
+    raw = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    b64 = base64.urlsafe_b64encode(raw).decode("ascii")
+    clean_name = (skin_name or "Тема CommFort 6").strip().replace("]", ")").replace("[", "(")
+    return f"[url=CF6:{b64}]{clean_name}[/url]"
 
 
 def decode_preset(code_str):
-    """Распаковывает строку пресета из буфера обмена."""
-    code_str = code_str.strip()
-    if not code_str.startswith("CF6:"):
-        raise ValueError("Неверный формат кода темы (ожидается префикс CF6:)")
-    token = code_str[4:].encode("ascii")
-    raw = base64.urlsafe_b64decode(token).decode("utf-8")
-    return json.loads(raw)
+    """Извлекает и декодирует код темы (поддерживает cf6:..., cf6://..., [url=CF6:...] и CF6THEME:...)."""
+    text = unquote(code_str.strip())
+    match = re.search(r"(?:CF6THEME:|CF6:/*)([A-Za-z0-9_\-=]+)", text, re.IGNORECASE)
+    if not match:
+        raise ValueError("Неверный формат кода темы. Ожидается ссылка или строка CF6:...")
+    b64 = match.group(1)
+    b64 += "=" * ((4 - len(b64) % 4) % 4)
+    raw = base64.urlsafe_b64decode(b64.encode("ascii"))
+    data = json.loads(raw.decode("utf-8"))
+    if "hue" not in data or "mode" not in data:
+        raise ValueError("Повреждённые данные пресета.")
+    return data
